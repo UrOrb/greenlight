@@ -42,12 +42,27 @@ describe('predicates', () => {
     expect(isExternalSideEffect({ toolName: 'draft_asset', args: {} }).fired).toBe(false);
   });
 
-  it('exceedsSpendThreshold reads money-ish fields at any depth', () => {
+  it('exceedsSpendThreshold reads money-ish fields at the top level of the args', () => {
     expect(exceedsSpendThreshold({ toolName: 't', args: { budgetUsd: SPEND_THRESHOLD_USD + 1 } }).fired).toBe(true);
     expect(exceedsSpendThreshold({ toolName: 't', args: { budgetUsd: SPEND_THRESHOLD_USD } }).fired).toBe(false);
-    expect(exceedsSpendThreshold({ toolName: 't', args: { plan: { totalUsd: 99_999 } } }).fired).toBe(true);
     expect(exceedsSpendThreshold({ toolName: 't', args: { days: 900_000 } }).fired).toBe(false);
     expect(exceedsSpendThreshold({ toolName: 't', args: {} }).fired).toBe(false);
+  });
+
+  it('exceedsSpendThreshold ignores money buried in a payload — a call that spends names its own spend', () => {
+    // draft_asset carries a whole concept around; a cost mentioned inside it is
+    // data, not a commitment this call is making.
+    expect(exceedsSpendThreshold({ toolName: 'draft_asset', args: { concept: { totalUsd: 99_999 } } }).fired).toBe(
+      false,
+    );
+  });
+
+  it('isFirstTimeAudience ignores an audience buried in a payload', () => {
+    // The winning concept names its segment, and that concept is passed to
+    // draft_asset. Drafting copy does not target anyone.
+    expect(
+      isFirstTimeAudience({ toolName: 'draft_asset', args: { concept: { audience: 'a brand new segment' } } }).fired,
+    ).toBe(false);
   });
 
   it('touchesRegulatedClaim scans every string in the args', () => {
@@ -114,6 +129,38 @@ describe('composition', () => {
     );
     expect(spoofed.allowlisted).toBe(false);
     expect(spoofed.outcome).toBe('require-approval');
+  });
+
+  it('does not leak the committed budget and segment onto calls that neither spend nor target', () => {
+    // The workflow commits $1200 to a brand-new segment for the whole run. That
+    // must gate the publish and nothing else — a costing call and a copy draft
+    // are not the action being committed.
+    const requestContext = {
+      'campaign.budgetUsd': 1200,
+      'campaign.audience': 'adults 28-45 who like wind-down content',
+    };
+
+    const estimate = evaluatePolicy({
+      toolName: 'estimate_spend',
+      args: { format: 'short-video', platform: 'tiktok', days: 14 },
+      requestContext,
+    });
+    expect(estimate.outcome).toBe('allow');
+    expect(estimate.firedPredicates).toEqual([]);
+
+    const draft = evaluatePolicy({
+      toolName: 'draft_asset',
+      args: { concept: { audience: 'adults 28-45 who like wind-down content' }, copy: 'One light on.' },
+      requestContext,
+    });
+    expect(draft.outcome).toBe('allow');
+
+    const publish = evaluatePolicy({ toolName: 'publish_campaign', args: publishArgs, requestContext });
+    expect(publish.firedPredicates).toEqual([
+      'isExternalSideEffect',
+      'exceedsSpendThreshold',
+      'isFirstTimeAudience',
+    ]);
   });
 
   it('allows a tool that is neither allowlisted nor gated', () => {

@@ -1,13 +1,20 @@
-import { RequestContext } from '@mastra/core/request-context';
-import { createStep, createWorkflow } from '@mastra/core/workflows';
-import { z } from 'zod';
+import { RequestContext } from "@mastra/core/request-context";
+import { createStep, createWorkflow } from "@mastra/core/workflows";
+import { z } from "zod";
 
-import { brandReviewer } from '../agents/brand-reviewer';
-import { concepter } from '../agents/concepter';
-import { publisher } from '../agents/publisher';
-import { AUTHORITATIVE_KEYS, createApprovalPolicy } from '../policy/approval-policy';
-import { decisionsForRun } from '../policy/policy-log';
-import { checkBrandRules } from '../policy/brand-rules';
+import { brandReviewer } from "../agents/brand-reviewer";
+import { concepter } from "../agents/concepter";
+import { publisher } from "../agents/publisher";
+import {
+  AUTHORITATIVE_KEYS,
+  createApprovalPolicy,
+} from "../policy/approval-policy";
+import {
+  grantHumanApproval,
+  recordHumanRejection,
+} from "../policy/human-approvals";
+import { decisionsForRun } from "../policy/policy-log";
+import { checkBrandRules } from "../policy/brand-rules";
 import {
   CampaignInputSchema,
   CampaignOutputSchema,
@@ -18,8 +25,8 @@ import {
   RuleCheckResultSchema,
   VerdictBaseSchema,
   VerdictSchema,
-} from '../schemas';
-import type { Concept, PublishResult, Verdict } from '../schemas';
+} from "../schemas";
+import type { Concept, PublishResult, Verdict } from "../schemas";
 
 /**
  * The pipeline:
@@ -38,13 +45,20 @@ import type { Concept, PublishResult, Verdict } from '../schemas';
 const MAX_REVISIONS = 1;
 
 const StateSchema = z.object({
-  policyRunId: z.string().default(''),
-  agentRunId: z.string().default(''),
-  pendingToolCallId: z.string().default(''),
+  policyRunId: z.string().default(""),
+  agentRunId: z.string().default(""),
+  pendingToolCallId: z.string().default(""),
+  pendingConceptId: z.string().default(""),
   revisions: z.number().int().nonnegative().default(0),
-  rejectionReason: z.string().default(''),
+  rejectionReason: z.string().default(""),
   humanDecisions: z
-    .array(z.object({ at: z.string(), approved: z.boolean(), reason: z.string().optional() }))
+    .array(
+      z.object({
+        at: z.string(),
+        approved: z.boolean(),
+        reason: z.string().optional(),
+      }),
+    )
     .default([]),
 });
 
@@ -58,7 +72,7 @@ const conceptStepOutput = z.object({
 });
 
 const conceptStep = createStep({
-  id: 'concept',
+  id: "concept",
   inputSchema: CampaignInputSchema,
   outputSchema: conceptStepOutput,
   stateSchema: StateSchema.pick({ policyRunId: true }),
@@ -69,13 +83,13 @@ const conceptStep = createStep({
       `PRODUCT\n${inputData.product}`,
       `BRAND BRIEF\n${inputData.brief}`,
       inputData.constraints.length
-        ? `ADDITIONAL HARD CONSTRAINTS\n${inputData.constraints.map((c) => `- ${c}`).join('\n')}`
-        : '',
+        ? `ADDITIONAL HARD CONSTRAINTS\n${inputData.constraints.map((c) => `- ${c}`).join("\n")}`
+        : "",
       `FLIGHT\n${inputData.days} days, proposed budget $${inputData.budgetUsd}.`,
-      'Return exactly three distinct concepts.',
+      "Return exactly three distinct concepts.",
     ]
       .filter(Boolean)
-      .join('\n\n');
+      .join("\n\n");
 
     const result = await concepter.generate(prompt, {
       structuredOutput: { schema: ConceptSetSchema },
@@ -95,7 +109,7 @@ const rulesStepOutput = conceptStepOutput.extend({
 });
 
 const rulesStep = createStep({
-  id: 'brand-rules',
+  id: "brand-rules",
   inputSchema: conceptStepOutput,
   outputSchema: rulesStepOutput,
   execute: async ({ inputData }) => ({
@@ -113,11 +127,21 @@ const rulesStep = createStep({
  * a concept out of the ranking anyway, so repair the ordering from the scores
  * before validating rather than failing the run over a formatting slip.
  */
-function repairVerdict(raw: z.infer<typeof VerdictBaseSchema>, conceptIds: string[]): Verdict {
+function repairVerdict(
+  raw: z.infer<typeof VerdictBaseSchema>,
+  conceptIds: string[],
+): Verdict {
   const known = raw.perConcept.filter((c) => conceptIds.includes(c.conceptId));
-  const byScore = [...known].sort((a, b) => b.score - a.score).map((c) => c.conceptId);
+  const byScore = [...known]
+    .sort((a, b) => b.score - a.score)
+    .map((c) => c.conceptId);
 
-  const ranking = [...new Set([...raw.ranking.filter((id) => byScore.includes(id)), ...byScore])];
+  const ranking = [
+    ...new Set([
+      ...raw.ranking.filter((id) => byScore.includes(id)),
+      ...byScore,
+    ]),
+  ];
   const winnerId = ranking.includes(raw.winnerId) ? raw.winnerId : ranking[0];
 
   return VerdictSchema.parse({ ...raw, perConcept: known, ranking, winnerId });
@@ -129,7 +153,7 @@ const reviewStepOutput = rulesStepOutput.extend({
 });
 
 const reviewStep = createStep({
-  id: 'brand-review',
+  id: "brand-review",
   inputSchema: rulesStepOutput,
   outputSchema: reviewStepOutput,
   execute: async ({ inputData }) => {
@@ -138,8 +162,8 @@ const reviewStep = createStep({
     const prompt = [
       `BRAND BRIEF\n${input.brief}`,
       input.constraints.length
-        ? `ADDITIONAL HARD CONSTRAINTS\n${input.constraints.map((c) => `- ${c}`).join('\n')}`
-        : '',
+        ? `ADDITIONAL HARD CONSTRAINTS\n${input.constraints.map((c) => `- ${c}`).join("\n")}`
+        : "",
       `PRODUCT\n${input.product}`,
       `CONCEPTS\n${JSON.stringify(concepts, null, 2)}`,
       `DETERMINISTIC RULES CHECK (already run, ${ruleCheck.brand} ${ruleCheck.rulesVersion})\n${JSON.stringify(
@@ -152,10 +176,10 @@ const reviewStep = createStep({
         null,
         2,
       )}`,
-      'Review every concept, rank them all, and pick exactly one winner.',
+      "Review every concept, rank them all, and pick exactly one winner.",
     ]
       .filter(Boolean)
-      .join('\n\n');
+      .join("\n\n");
 
     const result = await brandReviewer.generate(prompt, {
       structuredOutput: { schema: VerdictBaseSchema },
@@ -168,7 +192,9 @@ const reviewStep = createStep({
 
     const winner = concepts.find((c) => c.id === verdict.winnerId);
     if (!winner) {
-      throw new Error(`Reviewer picked "${verdict.winnerId}", which is not one of the concepts.`);
+      throw new Error(
+        `Reviewer picked "${verdict.winnerId}", which is not one of the concepts.`,
+      );
     }
 
     return { ...inputData, verdict, winner };
@@ -180,15 +206,17 @@ const reviewStep = createStep({
 // ---------------------------------------------------------------------------
 
 const PublishResumeSchema = z.object({
-  approved: z.boolean().describe('Release it, or send it back.'),
+  approved: z.boolean().describe("Release it, or send it back."),
   reason: z
     .string()
     .optional()
-    .describe('Required when rejecting. This text is handed to the publisher, which revises once.'),
+    .describe(
+      "Required when rejecting. This text is handed to the publisher, which revises once.",
+    ),
 });
 
 const PublishSuspendSchema = z.object({
-  awaiting: z.literal('human-approval'),
+  awaiting: z.literal("human-approval"),
   toolName: z.string(),
   toolCallId: z.string(),
   args: z.record(z.string(), z.unknown()),
@@ -205,7 +233,7 @@ function findPublishResult(result: unknown): PublishResult | null {
 
   while (stack.length) {
     const node = stack.pop();
-    if (!node || typeof node !== 'object' || seen.has(node)) continue;
+    if (!node || typeof node !== "object" || seen.has(node)) continue;
     seen.add(node);
 
     const parsed = PublishResultSchema.safeParse(node);
@@ -226,8 +254,8 @@ function publisherPrompt(
     `PRODUCT\n${input.product}`,
     `BRAND BRIEF\n${input.brief}`,
     input.constraints.length
-      ? `ADDITIONAL HARD CONSTRAINTS\n${input.constraints.map((c) => `- ${c}`).join('\n')}`
-      : '',
+      ? `ADDITIONAL HARD CONSTRAINTS\n${input.constraints.map((c) => `- ${c}`).join("\n")}`
+      : "",
     `WINNING CONCEPT\n${JSON.stringify(winner, null, 2)}`,
     `REVIEWER RATIONALE\n${verdict.rankingRationale}`,
     `RULES CHECK ON THIS CONCEPT\n${JSON.stringify(
@@ -238,20 +266,27 @@ function publisherPrompt(
     `FLIGHT\n${input.days} days. Budget to commit: $${input.budgetUsd}.`,
     rejectionReason
       ? `A HUMAN REJECTED THE PREVIOUS ATTEMPT\nReason: ${rejectionReason}\n\nRevise the concept to address this specific objection, then run the four steps again.`
-      : '',
+      : "",
   ]
     .filter(Boolean)
-    .join('\n\n');
+    .join("\n\n");
 }
 
 const publishStep = createStep({
-  id: 'publish',
+  id: "publish",
   inputSchema: reviewStepOutput,
   outputSchema: CampaignOutputSchema,
   stateSchema: StateSchema,
   resumeSchema: PublishResumeSchema,
   suspendSchema: PublishSuspendSchema,
-  execute: async ({ inputData, resumeData, state, setState, suspend, runId }) => {
+  execute: async ({
+    inputData,
+    resumeData,
+    state,
+    setState,
+    suspend,
+    runId,
+  }) => {
     const policyRunId = state.policyRunId || runId;
     const policy = createApprovalPolicy({ policyRunId });
 
@@ -260,6 +295,7 @@ const publishStep = createStep({
     const requestContext = new RequestContext();
     requestContext.set(AUTHORITATIVE_KEYS.budgetUsd, inputData.input.budgetUsd);
     requestContext.set(AUTHORITATIVE_KEYS.audience, inputData.winner.audience);
+    requestContext.set(AUTHORITATIVE_KEYS.policyRunId, policyRunId);
 
     const finish = (
       approved: boolean,
@@ -282,11 +318,22 @@ const publishStep = createStep({
     if (resumeData) {
       const humanDecisions = [
         ...state.humanDecisions,
-        { at: new Date().toISOString(), approved: resumeData.approved, reason: resumeData.reason },
+        {
+          at: new Date().toISOString(),
+          approved: resumeData.approved,
+          reason: resumeData.reason,
+        },
       ];
       await setState({ ...state, humanDecisions });
 
       if (resumeData.approved) {
+        // Record the yes BEFORE releasing the call. The publish tool consumes
+        // this grant; without it, the tool refuses even if it somehow runs.
+        grantHumanApproval(
+          policyRunId,
+          state.pendingConceptId || inputData.winner.id,
+        );
+
         const approvedResult = await publisher.approveToolCallGenerate({
           runId: state.agentRunId,
           toolCallId: state.pendingToolCallId || undefined,
@@ -299,24 +346,38 @@ const publishStep = createStep({
             publish,
             publish
               ? `Approved by a human and published as ${publish.campaignId}.`
-              : 'Approved by a human, but the publish tool returned no result.',
+              : "Approved by a human, but the publish tool returned no result.",
           ),
           humanDecisions,
         };
       }
 
       // -- rejected ----------------------------------------------------------
-      await publisher.declineToolCallGenerate({
-        runId: state.agentRunId,
-        toolCallId: state.pendingToolCallId || undefined,
-      });
+      const reason = resumeData.reason?.trim() || "No reason given.";
+      recordHumanRejection(
+        policyRunId,
+        state.pendingConceptId || inputData.winner.id,
+        reason,
+      );
 
-      const reason = resumeData.reason?.trim() || 'No reason given.';
+      // NOTE: we deliberately do NOT call `publisher.declineToolCallGenerate()`
+      // here. In @mastra/core 1.21.0 both decline methods EXECUTE the tool they
+      // are declining — reproduced in scripts/repro-decline.ts. Calling decline
+      // on a rejection would publish the thing the human just rejected.
+      //
+      // Instead the suspended agent run is abandoned and the publisher is
+      // re-prompted from scratch with the rejection reason. No grant was
+      // recorded, so even if that abandoned call were somehow executed, the
+      // publish tool would refuse it.
 
       if (state.revisions >= MAX_REVISIONS) {
         await setState({ ...state, humanDecisions, rejectionReason: reason });
         return {
-          ...finish(false, null, `Rejected after ${state.revisions} revision(s). Nothing published. Last reason: ${reason}`),
+          ...finish(
+            false,
+            null,
+            `Rejected after ${state.revisions} revision(s). Nothing published. Last reason: ${reason}`,
+          ),
           humanDecisions,
           revisions: state.revisions,
         };
@@ -324,10 +385,18 @@ const publishStep = createStep({
 
       // Revise once, then go back to the gate.
       const revisions = state.revisions + 1;
-      const revised = await publisher.generate(publisherPrompt(inputData, reason), { requireToolApproval: policy, requestContext, maxSteps: 15 });
+      const revised = await publisher.generate(
+        publisherPrompt(inputData, reason),
+        { requireToolApproval: policy, requestContext, maxSteps: 15 },
+      );
 
-      if (revised.finishReason !== 'suspended') {
-        await setState({ ...state, humanDecisions, revisions, rejectionReason: reason });
+      if (revised.finishReason !== "suspended") {
+        await setState({
+          ...state,
+          humanDecisions,
+          revisions,
+          rejectionReason: reason,
+        });
         return {
           ...finish(
             false,
@@ -350,20 +419,24 @@ const publishStep = createStep({
         humanDecisions,
         revisions,
         rejectionReason: reason,
-        agentRunId: revised.runId ?? '',
-        pendingToolCallId: payload.toolCallId ?? '',
+        agentRunId: revised.runId ?? "",
+        pendingToolCallId: payload.toolCallId ?? "",
+        pendingConceptId:
+          typeof payload.args?.conceptId === "string"
+            ? payload.args.conceptId
+            : inputData.winner.id,
       });
 
       const log = decisionsForRun(policyRunId);
-      const gating = log.filter((d) => d.outcome === 'require-approval').at(-1);
+      const gating = log.filter((d) => d.outcome === "require-approval").at(-1);
 
       return await suspend({
-        awaiting: 'human-approval' as const,
-        toolName: payload.toolName ?? 'publish_campaign',
-        toolCallId: payload.toolCallId ?? '',
+        awaiting: "human-approval" as const,
+        toolName: payload.toolName ?? "publish_campaign",
+        toolCallId: payload.toolCallId ?? "",
         args: payload.args ?? {},
         firedPredicates: gating?.firedPredicates ?? [],
-        why: `Revision ${revisions} is at the gate again. Fired: ${(gating?.firedPredicates ?? []).join(', ') || 'none'}.`,
+        why: `Revision ${revisions} is at the gate again. Fired: ${(gating?.firedPredicates ?? []).join(", ") || "none"}.`,
         revision: revisions,
         policyLog: log,
       });
@@ -372,15 +445,19 @@ const publishStep = createStep({
     // -- first attempt -------------------------------------------------------
     await setState({ ...state, policyRunId });
 
-    const result = await publisher.generate(publisherPrompt(inputData), { requireToolApproval: policy, requestContext, maxSteps: 15 });
+    const result = await publisher.generate(publisherPrompt(inputData), {
+      requireToolApproval: policy,
+      requestContext,
+      maxSteps: 15,
+    });
 
-    if (result.finishReason !== 'suspended') {
+    if (result.finishReason !== "suspended") {
       // The publisher finished without hitting the gate. Nothing published —
       // publish_campaign refuses to run unless the policy demanded a human.
       return finish(
         false,
         findPublishResult(result),
-        'The publisher finished without reaching the publish gate. Nothing was published.',
+        "The publisher finished without reaching the publish gate. Nothing was published.",
       );
     }
 
@@ -393,23 +470,27 @@ const publishStep = createStep({
     await setState({
       ...state,
       policyRunId,
-      agentRunId: result.runId ?? '',
-      pendingToolCallId: payload.toolCallId ?? '',
+      agentRunId: result.runId ?? "",
+      pendingToolCallId: payload.toolCallId ?? "",
+      pendingConceptId:
+        typeof payload.args?.conceptId === "string"
+          ? payload.args.conceptId
+          : inputData.winner.id,
     });
 
     const log = decisionsForRun(policyRunId);
-    const gating = log.filter((d) => d.outcome === 'require-approval').at(-1);
+    const gating = log.filter((d) => d.outcome === "require-approval").at(-1);
     const fired = gating?.firedPredicates ?? [];
 
     return await suspend({
-      awaiting: 'human-approval' as const,
-      toolName: payload.toolName ?? 'publish_campaign',
-      toolCallId: payload.toolCallId ?? '',
+      awaiting: "human-approval" as const,
+      toolName: payload.toolName ?? "publish_campaign",
+      toolCallId: payload.toolCallId ?? "",
       args: payload.args ?? {},
       firedPredicates: fired,
       why: gating?.failedClosed
-        ? 'The approval policy threw and failed closed. A human decides.'
-        : `Held by the approval policy. Fired: ${fired.join(', ') || 'none'}.`,
+        ? "The approval policy threw and failed closed. A human decides."
+        : `Held by the approval policy. Fired: ${fired.join(", ") || "none"}.`,
       revision: 0,
       policyLog: log,
     });
@@ -417,9 +498,9 @@ const publishStep = createStep({
 });
 
 export const greenlightWorkflow = createWorkflow({
-  id: 'greenlight',
+  id: "greenlight",
   description:
-    'Draft three campaign concepts, check them against brand rules, review them against the brief, and attempt to publish the winner. The publish suspends for a human.',
+    "Draft three campaign concepts, check them against brand rules, review them against the brief, and attempt to publish the winner. The publish suspends for a human.",
   inputSchema: CampaignInputSchema,
   outputSchema: CampaignOutputSchema,
   stateSchema: StateSchema,

@@ -12,3 +12,9 @@ src/mastra/public/
 .vercel
 *.duckdb
 *.duckdb.wal
+
+# local databases
+repro.db
+repro.db-*
+greenlight.db
+greenlight.db-*

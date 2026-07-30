@@ -43,6 +43,13 @@ recommendation and says what I actually built.
    ends the run with `approved: false`. A rejected-then-rejected run does not
    loop forever.
 
+7b. **A rejected agent run is abandoned, not declined.** Because Mastra's
+   `decline` executes the tool (pushback #6), the suspended run is left where it
+   is and the publisher is re-prompted from scratch with the rejection reason.
+   The cost is an orphaned snapshot in storage per rejection; the benefit is that
+   a rejection cannot publish. If the framework fixes `decline`, the call goes
+   back in and the ledger stays as defence in depth.
+
 8. **Studio is the approval UI.** Rejection reasons arrive as
    `{ approved: false, reason: "..." }` through the workflow resume form. There
    is no custom UI, per §1.
@@ -64,8 +71,15 @@ recommendation and says what I actually built.
     distinct outcomes in one run — allowlisted pass, unlisted pass, gate — which
     is what proves the policy discriminates.
 
-12. **Approved audiences are a module-level `Set`, so they reset on restart.**
-    §1 says no database. See pushback #3.
+12. **Approved audiences and human approval grants are module-level, so they
+    reset on restart.** §1 says no database. See pushback #3 — this now applies
+    to the approval ledger too, which is a stronger argument for persisting it.
+
+12b. **Spend and targeting are read from the top level of the tool arguments
+    only;** regulated-claim scanning stays deep. A call that spends money names
+    the money in its own arguments. An audience nested inside a concept payload
+    is data, not targeting — scanning at any depth made `draft_asset` gate on a
+    segment it does not target, which is exactly how a gate becomes noise.
 
 13. **The policy log is in-process memory,** scoped by the workflow's run id. It
     is surfaced three ways: stdout, the suspend payload the human reads, and
@@ -154,15 +168,33 @@ between a gate that held and a gate you can prove held.
 throwing composition returns `require-approval`, and a throwing *log sink*
 cannot change the decision or throw into Mastra. All tested.
 
-### 6. "One publish path" is a claim, not a mechanism
+### 6. "One publish path" is a claim, not a mechanism — and it needed to be more than one check
 
 The spec asserts there is exactly one call site. Nothing in the design stops
 someone importing the tool and calling `execute` directly in six months.
 
 **Recommendation:** make it enforceable.
-**Built:** `publish_campaign` refuses to run unless the decision log contains a
-`require-approval` decision for that concept id. Call it directly and it throws.
-The door checks that the gate was consulted, rather than trusting that it was.
+**Built, first pass:** `publish_campaign` refuses to run unless the decision log
+contains a `require-approval` decision for that concept id.
+
+**That was not enough, and finding out why was the most useful hour of the
+build.** In `@mastra/core` 1.21.0, `declineToolCall()` and
+`declineToolCallGenerate()` **execute the tool they are declining** — reproduced
+standalone in `scripts/repro-decline.ts`. A human pressing reject published the
+thing they rejected. The gate-was-consulted check did not catch it and could not
+have: the gate *had* been consulted and had correctly demanded a human. The
+missing question was whether the human then said yes.
+
+**Built, second pass:** a human approval ledger (`policy/human-approvals.ts`).
+The workflow records a grant only on a real approval, scoped to one concept in
+one campaign run, consumed at the door. The rejection path no longer calls
+`decline` at all — it abandons the suspended agent run and re-prompts with the
+reason. Five tests cover the exact bug shape.
+
+**The general recommendation:** never let "the framework pauses the tool" be the
+whole approval story. That is a bet that the framework has no bugs, and this one
+did. A gate should check for evidence that a person decided, and should hold
+when the layer beneath it misbehaves.
 
 ### 7. `estimate_spend` as an agent tool is a token-expensive calculator
 

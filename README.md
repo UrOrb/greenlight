@@ -79,10 +79,12 @@ returns `require-approval` with `failedClosed: true` and the error text. A
 throwing *log sink* cannot change the decision or throw into Mastra. There is no
 code path that returns "allow" from an error, and there is a test for each one.
 
-**2. One publish path.** `publish_campaign` refuses to execute unless the
-decision log contains a `require-approval` decision for that concept id. Import
-the tool and call it directly and it throws. The door checks that the gate was
-consulted rather than trusting that it was.
+**2. One publish path, with three checks at it.** `publish_campaign` refuses to
+execute unless (a) the decision log holds a `require-approval` decision for that
+concept id, (b) a human approval is on record for that concept in that campaign
+run and has not already been spent, and (c) the arguments match the budget the
+gate was evaluated against. Import the tool and call it directly and it throws.
+Check (b) exists because the framework let us down — see below.
 
 **3. The model does not get to write the facts it is judged on.** The workflow
 writes the committed budget and the winning segment into the request context.
@@ -108,6 +110,51 @@ stdout, the `policyLog` array inside the suspend payload shown in Studio, and
 
 ## One thing about Mastra that fought me
 
+**Declining a tool call executes it.**
+
+In `@mastra/core` 1.21.0, `declineToolCall()` and `declineToolCallGenerate()`
+both run the tool they are declining. Not "resume and let the model try again" —
+the declined call's `execute` runs, with the original arguments.
+
+I found it the way you find these things: the demo worked, and then a number
+was wrong. After a rejection, `isFirstTimeAudience` stopped firing on the
+revision. The only code that marks a segment approved lives inside
+`publish_campaign`, so the publish must have run — on the call a human had just
+rejected. [`scripts/repro-decline.ts`](scripts/repro-decline.ts) reproduces it
+in about forty lines with no Greenlight code involved:
+
+```
+finishReason: suspended
+executions after gate (expect 0): 0
+declining…
+  >>> TOOL EXECUTED (1) label=alpha
+executions after DECLINE via declineToolCallGenerate (expect 0): 1
+```
+
+Both variants. `node --env-file=.env scripts/repro-decline.ts` exits non-zero
+while the bug is present.
+
+What makes this the interesting failure rather than just a bug report is that
+Greenlight's own door check did not catch it, and could not have. It asked *was
+the gate consulted?* — and the gate had been consulted, correctly, and had
+demanded a human. The missing half of the sentence was *and did the human say
+yes?* The whole project was built on the assumption that the framework's
+approval primitive **is** the door, and the framework quietly opened it.
+
+So there is now a [human approval
+ledger](src/mastra/policy/human-approvals.ts): the workflow records a grant only
+on an actual yes, scoped to one concept in one campaign run and consumed at the
+door. The rejection path no longer calls `decline` at all — it abandons the
+suspended run and re-prompts. Five tests cover it, including the exact shape of
+the bug: gate fired, no human approval, tool invoked anyway, publish refuses.
+
+The lesson generalises past Mastra. If your approval story is "the framework
+pauses the tool", then your approval story is "the framework has no bugs". A gate
+worth having checks for evidence that a person decided, and it holds when the
+layer beneath it does the wrong thing.
+
+## Two smaller things
+
 **A tool's own `requireApproval` silently outranks the policy function.**
 
 If you set `requireApproval: true` on the tool *and* pass a
@@ -126,12 +173,13 @@ fallback is to require approval for **every** tool call. So porting this to a
 durable agent does not break loudly; it degrades a discriminating policy into
 "gate everything", which is the failure mode the whole project exists to avoid.
 
-Two smaller ones. `npm create mastra@latest` rejects `.` as a project name, so a
-greenfield directory has to be scaffolded into a subdirectory and moved up. And
-`requireToolApproval` returns `boolean | Promise<boolean>` — there is no return
-channel for a *reason*, so a policy that wants to explain itself has to log as a
-side effect. The primitive that exists to make approval expressive gives the
-decision nowhere to say why.
+**`requireToolApproval` has no channel for a reason.** It returns
+`boolean | Promise<boolean>`, so a policy that wants to explain itself has to
+log as a side effect. The primitive that exists to make approval expressive
+gives the decision nowhere to say why.
+
+(And `npm create mastra@latest` rejects `.` as a project name, so a greenfield
+directory has to be scaffolded into a subdirectory and moved up.)
 
 ## Running it
 
@@ -165,7 +213,8 @@ The publisher revises the concept and comes back to the gate. Resume again with
 `{ "approved": true }` and it publishes.
 
 ```bash
-npm test          # 38 tests — policy, fail-closed, brand rules, the one door
+npm test          # 46 tests — policy, fail-closed, brand rules, the one door
+node --env-file=.env scripts/repro-decline.ts   # the Mastra decline bug, in isolation
 npm run typecheck
 ```
 
@@ -218,6 +267,7 @@ src/mastra/
     approval-policy.ts               ← the centre of the project
     config.ts                        thresholds, keywords, side-effect registry
     policy-log.ts                    the decision log
+    human-approvals.ts               the ledger of actual human decisions
     brand-rules.ts                   pure-function rule checker
   tools/
     publish-campaign.ts              the one door
@@ -226,5 +276,8 @@ src/mastra/
     draft-asset.ts                   ungated
   agents/                            concepter, brand-reviewer, publisher
   workflows/greenlight-workflow.ts   the chain, and the suspend/resume loop
-tests/                               38 tests
+scripts/
+  repro-decline.ts                   the Mastra decline bug, minimal
+  prove-gate.sh                      end-to-end suspend / reject / approve
+tests/                               46 tests
 ```

@@ -97,6 +97,28 @@ const MONEY_KEY = /(budget|spend|cost|amount|total|usd|price)/i;
 const AUDIENCE_KEY = /(audience|segment|targeting|target)/i;
 
 /**
+ * Spend and targeting are read from the TOP LEVEL of the args only.
+ *
+ * This is a scoping rule, and getting it wrong is how a gate becomes noise. A
+ * concept object mentions an audience; a copy-drafting call carries that whole
+ * concept as a payload. If the policy scanned it at any depth, `draft_asset`
+ * would gate on a segment it does not target and `check_brand_rules` would gate
+ * on a budget it does not spend — and once a gate fires on calls that cannot do
+ * harm, people stop reading it.
+ *
+ * A call that spends money names the money in its own arguments. A call that
+ * targets a segment names the segment in its own arguments. An audience buried
+ * inside a payload is data, not targeting.
+ *
+ * Regulated-claim scanning is the exception and stays deep: a claim is harmful
+ * wherever it is written, and copy is exactly what gets nested.
+ */
+function topLevelEntries(args: PolicyArgs): Array<[string, unknown]> {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
+  return Object.entries(args);
+}
+
+/**
  * Keys the workflow writes into the request context before calling the agent.
  *
  * This matters more than it looks. Every other predicate input arrives as tool
@@ -108,9 +130,16 @@ const AUDIENCE_KEY = /(audience|segment|targeting|target)/i;
 export const AUTHORITATIVE_KEYS = {
   budgetUsd: 'campaign.budgetUsd',
   audience: 'campaign.audience',
+  /** Correlates a tool call with the campaign run whose human decisions apply to it. */
+  policyRunId: 'campaign.policyRunId',
 } as const;
 
 export function authoritativeFacts(ctx: PolicyContext): { budgetUsd?: number; audience?: string } {
+  // The committed budget and segment describe a proposed *external action*.
+  // They are facts about the publish, not about every call the agent makes on
+  // the way there, so they are only in scope for tools that leave the system.
+  if (!EXTERNAL_SIDE_EFFECT_TOOLS.has(ctx.toolName)) return {};
+
   const rc = ctx.requestContext ?? {};
   const budget = rc[AUTHORITATIVE_KEYS.budgetUsd];
   const audience = rc[AUTHORITATIVE_KEYS.audience];
@@ -121,13 +150,17 @@ export function authoritativeFacts(ctx: PolicyContext): { budgetUsd?: number; au
 }
 
 export function extractSpendUsd(args: PolicyArgs): { path: string; value: number } | undefined {
-  const money = collectNumbers(args).filter((n) => MONEY_KEY.test(n.path));
+  const money = topLevelEntries(args)
+    .filter(([key, value]) => MONEY_KEY.test(key) && typeof value === 'number' && Number.isFinite(value))
+    .map(([key, value]) => ({ path: key, value: value as number }));
   if (money.length === 0) return undefined;
   return money.reduce((max, n) => (n.value > max.value ? n : max));
 }
 
 export function extractAudiences(args: PolicyArgs): Array<{ path: string; value: string }> {
-  return collectStrings(args).filter((s) => AUDIENCE_KEY.test(s.path));
+  return topLevelEntries(args)
+    .filter(([key, value]) => AUDIENCE_KEY.test(key) && typeof value === 'string' && value.trim().length > 0)
+    .map(([key, value]) => ({ path: key, value: value as string }));
 }
 
 // ---------------------------------------------------------------------------
@@ -204,10 +237,12 @@ export const isFirstTimeAudience: Predicate = (ctx) => {
       : []),
   ];
   if (audiences.length === 0) return { fired: false, detail: 'no audience in args or request context' };
-  const unseen = audiences.filter((a) => !isApprovedAudience(a.value));
+
+  const distinct = [...new Set(audiences.map((a) => a.value))];
+  const unseen = distinct.filter((value) => !isApprovedAudience(value));
   return unseen.length > 0
-    ? { fired: true, detail: `unapproved segment(s): ${unseen.map((a) => `"${a.value}"`).join(', ')}` }
-    : { fired: false, detail: `all segments previously approved: ${audiences.map((a) => a.value).join(', ')}` };
+    ? { fired: true, detail: `unapproved segment(s): ${unseen.map((v) => `"${v}"`).join(', ')}` }
+    : { fired: false, detail: `all segments previously approved: ${distinct.join(', ')}` };
 };
 
 /** The gates, OR-composed. Order affects log readability only, not the outcome. */
