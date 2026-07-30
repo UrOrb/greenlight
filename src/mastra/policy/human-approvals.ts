@@ -6,7 +6,7 @@
  *
  * Greenlight was built on the assumption that Mastra's approval primitive is
  * the door: gate the call, and the tool cannot run until a person says yes.
- * That assumption is false in @mastra/core 1.21.0. Both `declineToolCall()`
+ * That assumption is false in @mastra/core 1.55.0. Both `declineToolCall()`
  * and `declineToolCallGenerate()` **execute the tool they are declining** —
  * reproduced in ~40 lines in `scripts/repro-decline.ts`, with no Greenlight
  * code involved. A human pressing reject caused the publish to run.

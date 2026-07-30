@@ -112,7 +112,7 @@ stdout, the `policyLog` array inside the suspend payload shown in Studio, and
 
 **Declining a tool call executes it.**
 
-In `@mastra/core` 1.21.0, `declineToolCall()` and `declineToolCallGenerate()`
+In `@mastra/core` 1.55.0, `declineToolCall()` and `declineToolCallGenerate()`
 both run the tool they are declining. Not "resume and let the model try again" —
 the declined call's `execute` runs, with the original arguments.
 
@@ -132,7 +132,8 @@ executions after DECLINE via declineToolCallGenerate (expect 0): 1
 ```
 
 Both variants. `node --env-file=.env scripts/repro-decline.ts` exits non-zero
-while the bug is present.
+while the bug is present. Standalone repo, for filing upstream:
+[UrOrb/mastra-decline-repro](https://github.com/UrOrb/mastra-decline-repro).
 
 What makes this the interesting failure rather than just a bug report is that
 Greenlight's own door check did not catch it, and could not have. It asked *was
@@ -230,6 +231,9 @@ gate, not the delivery.
 | `GREENLIGHT_BRAND_RULES` | `./brand-rules.json` | path to the rules file |
 | `GREENLIGHT_POLICY_LOG` | verbose | set to `silent` to stop logging decisions to stdout |
 | `TURSO_DATABASE_URL` | `file:./greenlight.db` | storage for suspended runs |
+
+Built and verified against `@mastra/core` 1.55.0, `@mastra/libsql` 1.18.0,
+`mastra` CLI 1.21.0, Node 24.15.0.
 
 [`brand-rules.json`](brand-rules.json) is editable without a rebuild. Phrases
 match case-insensitively; regex patterns do not (a shouting rule like

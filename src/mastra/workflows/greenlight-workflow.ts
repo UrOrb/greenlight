@@ -361,7 +361,7 @@ const publishStep = createStep({
       );
 
       // NOTE: we deliberately do NOT call `publisher.declineToolCallGenerate()`
-      // here. In @mastra/core 1.21.0 both decline methods EXECUTE the tool they
+      // here. In @mastra/core 1.55.0 both decline methods EXECUTE the tool they
       // are declining — reproduced in scripts/repro-decline.ts. Calling decline
       // on a rejection would publish the thing the human just rejected.
       //

@@ -178,7 +178,7 @@ someone importing the tool and calling `execute` directly in six months.
 contains a `require-approval` decision for that concept id.
 
 **That was not enough, and finding out why was the most useful hour of the
-build.** In `@mastra/core` 1.21.0, `declineToolCall()` and
+build.** In `@mastra/core` 1.55.0, `declineToolCall()` and
 `declineToolCallGenerate()` **execute the tool they are declining** — reproduced
 standalone in `scripts/repro-decline.ts`. A human pressing reject published the
 thing they rejected. The gate-was-consulted check did not catch it and could not

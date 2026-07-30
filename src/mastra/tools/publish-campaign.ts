@@ -32,7 +32,7 @@ import type { PublishResult } from '../schemas';
  * to refuse rather than publish.
  *
  * And then there is `assertHumanApproved`, which exists because the framework
- * let us down. In @mastra/core 1.21.0, declining a gated tool call *executes
+ * let us down. In @mastra/core 1.55.0, declining a gated tool call *executes
  * it* — see `scripts/repro-decline.ts`. Consulting the gate is not the same as
  * being released through it, so the door checks for a recorded, unconsumed
  * human approval as well. Three checks, in the order a sceptic would ask them:
@@ -86,7 +86,7 @@ function assertHumanApproved(conceptId: string, requestContext: unknown): void {
     throw new Error(
       `Refusing to publish "${conceptId}": no unconsumed human approval on record for run ${policyRunId}. ` +
         'The approval gate having fired is not the same as a person having released it — and in ' +
-        '@mastra/core 1.21.0, declining a tool call still executes it (scripts/repro-decline.ts). ' +
+        '@mastra/core 1.55.0, declining a tool call still executes it (scripts/repro-decline.ts). ' +
         'This check is what stops a rejection from publishing.',
     );
   }

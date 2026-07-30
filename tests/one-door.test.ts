@@ -99,7 +99,7 @@ describe('one publish path', () => {
 
 /**
  * These cover the Mastra defect documented in scripts/repro-decline.ts: in
- * @mastra/core 1.21.0 both decline methods execute the tool they decline. The
+ * @mastra/core 1.55.0 both decline methods execute the tool they decline. The
  * gate firing is not the same as a human releasing it, so the door checks for
  * a recorded human decision too.
  */
