@@ -1,33 +1,32 @@
 {
-  "name": "greenlight-tmp",
-  "version": "1.0.0",
-  "description": "A general-purpose Mastra agent with a local workspace, shell tools, memory, task tracking, web access, and recurring schedules.",
-  "main": "index.js",
+  "name": "greenlight",
+  "version": "0.1.0",
+  "description": "A campaign review pipeline where nothing publishes without a human. Built on Mastra's function-based tool approval.",
   "private": true,
-  "scripts": {
-    "dev": "mastra dev",
-    "build": "mastra build",
-    "start": "mastra start"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "Apache-2.0",
   "type": "module",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=22.13.0"
   },
+  "scripts": {
+    "dev": "mastra dev",
+    "build": "mastra build",
+    "start": "mastra start",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.96",
     "@mastra/core": "latest",
-    "@mastra/duckdb": "latest",
     "@mastra/libsql": "latest",
-    "@mastra/memory": "latest",
     "@mastra/observability": "latest",
-    "zod": "^4.4.3",
-    "@ai-sdk/anthropic": "^3.0.96"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "latest",
     "mastra": "latest",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.10"
   }
 }

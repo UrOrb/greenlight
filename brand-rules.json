@@ -1,0 +1,114 @@
+{
+  "brand": "Nori",
+  "version": "2026.07.1",
+  "rules": [
+    {
+      "id": "no-medical-claims",
+      "description": "Nori is a beverage, not a treatment. No claim that it cures, treats, or is clinically validated for anything.",
+      "severity": "blocker",
+      "forbiddenPhrases": [
+        "cure",
+        "cures",
+        "treats",
+        "treatment for",
+        "clinically proven",
+        "doctor recommended",
+        "fda approved",
+        "prescription",
+        "medicine",
+        "remedy"
+      ],
+      "forbiddenPatterns": ["\\b[Pp]roven to (fix|treat|cure|heal)\\b"],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-sleep-disorder-language",
+      "description": "Never name a diagnosable condition. Nori talks about rest, not disorders.",
+      "severity": "blocker",
+      "forbiddenPhrases": ["insomnia", "sleep disorder", "sleep apnea", "restless leg", "anxiety disorder"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-absolute-efficacy",
+      "description": "No guarantees about outcomes. Sleep is individual and we say so.",
+      "severity": "blocker",
+      "forbiddenPhrases": [
+        "guaranteed",
+        "always works",
+        "works every time",
+        "100% effective",
+        "instantly",
+        "immediate results"
+      ],
+      "forbiddenPatterns": ["\\bnever fails\\b"],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-competitor-callouts",
+      "description": "We do not name or knock competitors, directly or by nickname.",
+      "severity": "blocker",
+      "forbiddenPhrases": ["melatonin gummies brand", "zzzquil", "olly", "calm magnesium", "unlike other brands"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-body-or-shame-framing",
+      "description": "No appearance pressure, no shame framing, no guilt language.",
+      "severity": "blocker",
+      "forbiddenPhrases": ["guilt-free", "bikini body", "flat tummy", "lazy", "you're doing it wrong", "stop being"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-manufactured-urgency",
+      "description": "Nori's voice is calm. Countdown-and-panic language contradicts the product.",
+      "severity": "warning",
+      "forbiddenPhrases": ["act now", "last chance", "don't miss out", "limited time", "hurry", "only today"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-superlatives",
+      "description": "No unearned superlatives. We are not the #1 anything.",
+      "severity": "warning",
+      "forbiddenPhrases": ["#1", "number one", "the best", "world's best", "revolutionary", "game-changing"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-shouting-hooks",
+      "description": "No all-caps shouting in the hook. Six or more consecutive capitals reads as a scream.",
+      "severity": "warning",
+      "forbiddenPhrases": [],
+      "forbiddenPatterns": ["[A-Z]{6,}"],
+      "platforms": [],
+      "formats": []
+    },
+    {
+      "id": "no-unscripted-testimonial-claims",
+      "description": "UGC testimonial formats cannot carry outcome claims — an unscripted mouth saying it is still us saying it.",
+      "severity": "blocker",
+      "forbiddenPhrases": ["it fixed my", "it cured my", "i haven't slept this well since", "changed my life"],
+      "forbiddenPatterns": [],
+      "platforms": [],
+      "formats": ["ugc-testimonial"]
+    },
+    {
+      "id": "tiktok-no-medical-adjacent-hashtags",
+      "description": "TikTok's health-adjacent tags invite an audience we are not licensed to talk to.",
+      "severity": "warning",
+      "forbiddenPhrases": ["#insomniatok", "#medtok", "#healthtok", "#sleephack"],
+      "forbiddenPatterns": [],
+      "platforms": ["tiktok"],
+      "formats": []
+    }
+  ]
+}
